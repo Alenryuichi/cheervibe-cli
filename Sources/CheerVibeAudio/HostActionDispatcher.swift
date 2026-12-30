@@ -221,6 +221,14 @@ public protocol HostActionExecuting: Sendable {
     func openApplication(namedOrAt target: String) throws
     @discardableResult
     func runShellCommand(_ command: String, timeoutSeconds: Double) throws -> Int32
+    func runShellCommandDetailed(_ command: String, timeoutSeconds: Double) throws -> (status: Int32, stderr: String?)
+}
+
+public extension HostActionExecuting {
+    func runShellCommandDetailed(_ command: String, timeoutSeconds: Double) throws -> (status: Int32, stderr: String?) {
+        let status = try runShellCommand(command, timeoutSeconds: timeoutSeconds)
+        return (status, nil)
+    }
 }
 
 /// Pure POSIX/Darwin host action executor — zero `AppKit` / `NSWorkspace` dependency!
@@ -228,18 +236,35 @@ public struct MacOSHostActionExecutor: HostActionExecuting {
     public init() {}
 
     public func frontmostAppIdentifiers() -> (bundleID: String?, name: String?) {
-        // Lightweight on-demand query via `/usr/bin/lsappinfo` (only invoked when cycling multi-app groups).
-        guard let output = runCapture("/usr/bin/lsappinfo", args: ["info", "-only", "bundleid", "-only", "name", "front"]) else {
+        // Query the frontmost ASN first: newer macOS `lsappinfo info ... front` returns empty without an explicit ASN.
+        let frontASN = runCapture("/usr/bin/lsappinfo", args: ["front"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = (frontASN?.isEmpty == false) ? frontASN! : "front"
+        guard let output = runCapture("/usr/bin/lsappinfo", args: ["info", "-only", "bundleid", "-only", "name", target]) else {
             return (nil, nil)
         }
+        return Self.parseLsappinfoOutput(output)
+    }
+
+    /// Parses both modern macOS (`"App" ASN:...` + `bundleID="..."`) and legacy (`CFBundleIdentifier=...` + `LSDisplayName=...`) `lsappinfo` output.
+    public static func parseLsappinfoOutput(_ output: String) -> (bundleID: String?, name: String?) {
         var bundleID: String?
         var name: String?
-        for line in output.split(separator: "\n") {
-            let s = String(line)
-            if s.contains("CFBundleIdentifier"), let eq = s.firstIndex(of: "=") {
-                bundleID = s[s.index(after: eq)...].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
-            } else if s.contains("LSDisplayName"), let eq = s.firstIndex(of: "=") {
-                name = s[s.index(after: eq)...].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+        for rawLine in output.split(separator: "\n") {
+            let s = String(rawLine).trimmingCharacters(in: .whitespaces)
+            if name == nil, s.hasPrefix("\""), let asnRange = s.range(of: "\" ASN:") {
+                let candidate = String(s[s.index(after: s.startIndex)..<asnRange.lowerBound])
+                if !candidate.isEmpty { name = candidate }
+            }
+            if let eq = s.firstIndex(of: "=") {
+                let lhs = s[..<eq].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+                let rhs = s[s.index(after: eq)...].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+                guard !rhs.isEmpty, rhs != "[ NULL ]" else { continue }
+                if lhs == "CFBundleIdentifier" || lhs == "bundleID" {
+                    bundleID = rhs
+                } else if lhs == "LSDisplayName" {
+                    name = rhs
+                }
             }
         }
         return (bundleID, name)
@@ -253,18 +278,23 @@ public struct MacOSHostActionExecutor: HostActionExecuting {
         } else {
             args = ["-a", target]
         }
-        let status = try spawnAndWait(path: "/usr/bin/open", args: args, timeoutSeconds: 10.0)
+        let (status, stderr) = try spawnAndWait(path: "/usr/bin/open", args: args, timeoutSeconds: 10.0)
         if status != 0 {
-            throw CLIError.bleIO(subtype: "host_open_failed", message: "/usr/bin/open exited with status \(status)")
+            let detail = stderr.map { " (\($0))" } ?? ""
+            throw CLIError.bleIO(subtype: "host_open_failed", message: "/usr/bin/open exited with status \(status)\(detail)")
         }
     }
 
     @discardableResult
     public func runShellCommand(_ command: String, timeoutSeconds: Double) throws -> Int32 {
+        try runShellCommandDetailed(command, timeoutSeconds: timeoutSeconds).status
+    }
+
+    public func runShellCommandDetailed(_ command: String, timeoutSeconds: Double) throws -> (status: Int32, stderr: String?) {
         try spawnAndWait(path: "/bin/zsh", args: ["-lc", command], timeoutSeconds: timeoutSeconds)
     }
 
-    private func spawnAndWait(path: String, args: [String], timeoutSeconds: Double) throws -> Int32 {
+    private func spawnAndWait(path: String, args: [String], timeoutSeconds: Double) throws -> (status: Int32, stderr: String?) {
         let allArgs = [path] + args
         var cArgs: [UnsafeMutablePointer<CChar>?] = allArgs.map { strdup($0) }
         cArgs.append(nil)
@@ -272,34 +302,76 @@ public struct MacOSHostActionExecutor: HostActionExecuting {
             for ptr in cArgs where ptr != nil { free(ptr) }
         }
 
+        var stderrPipe: [Int32] = [-1, -1]
+        let hasStderrPipe = (Darwin.pipe(&stderrPipe) == 0)
+        if hasStderrPipe {
+            let flags = fcntl(stderrPipe[0], F_GETFL, 0)
+            if flags >= 0 { _ = fcntl(stderrPipe[0], F_SETFL, flags | O_NONBLOCK) }
+        }
+        defer {
+            if hasStderrPipe { Darwin.close(stderrPipe[0]) }
+        }
+
         var fileActions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&fileActions)
         defer { posix_spawn_file_actions_destroy(&fileActions) }
         posix_spawn_file_actions_addopen(&fileActions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&fileActions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
-        posix_spawn_file_actions_addopen(&fileActions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        if hasStderrPipe {
+            posix_spawn_file_actions_adddup2(&fileActions, stderrPipe[1], STDERR_FILENO)
+            posix_spawn_file_actions_addclose(&fileActions, stderrPipe[0])
+            posix_spawn_file_actions_addclose(&fileActions, stderrPipe[1])
+        } else {
+            posix_spawn_file_actions_addopen(&fileActions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        }
 
         var pid: pid_t = 0
         let rc = posix_spawn(&pid, path, &fileActions, nil, &cArgs, environ)
+        if hasStderrPipe { Darwin.close(stderrPipe[1]) }
         guard rc == 0 else {
             throw CLIError.bleIO(subtype: "posix_spawn_failed", message: "posix_spawn(\(path)) failed: errno=\(rc)")
+        }
+
+        var errData = Data()
+        let maxErrBytes = 512
+        var drainBuf = [UInt8](repeating: 0, count: 256)
+        func drainStderr() {
+            guard hasStderrPipe else { return }
+            while true {
+                let n = Darwin.read(stderrPipe[0], &drainBuf, drainBuf.count)
+                if n <= 0 { break }
+                if errData.count < maxErrBytes {
+                    let take = min(n, maxErrBytes - errData.count)
+                    errData.append(contentsOf: drainBuf[0..<take])
+                }
+            }
+        }
+        func formatStderr() -> String? {
+            drainStderr()
+            guard !errData.isEmpty else { return nil }
+            let text = String(data: errData, encoding: .utf8)?
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (text?.isEmpty == false) ? text : nil
         }
 
         let deadlineNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + UInt64(max(timeoutSeconds, 0.5) * 1_000_000_000.0)
         var status: Int32 = 0
         while true {
+            drainStderr()
             let w = waitpid(pid, &status, WNOHANG)
             if w == pid {
-                return (status & 0x7F) == 0 ? ((status >> 8) & 0xFF) : -1
+                let code: Int32 = (status & 0x7F) == 0 ? ((status >> 8) & 0xFF) : -1
+                return (code, formatStderr())
             }
             if w < 0 {
-                return -1
+                return (-1, formatStderr())
             }
             if clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= deadlineNs {
                 _ = Darwin.kill(pid, SIGTERM)
                 usleep(50_000)
                 _ = waitpid(pid, &status, WNOHANG)
-                return -1
+                return (-1, formatStderr() ?? "timed out")
             }
             usleep(10_000) // 10ms poll only while child is running on background GCD thread
         }
@@ -413,10 +485,18 @@ public final class HostActionDispatcher: @unchecked Sendable {
         executor: any HostActionExecuting,
         logger: Logger?
     ) {
+        func logShellResult(_ label: String, _ res: (status: Int32, stderr: String?)) {
+            if let err = res.stderr, !err.isEmpty, res.status != 0 {
+                logger?("ACT_HOST \(label) exited with status=\(res.status) stderr=\"\(err)\"")
+            } else {
+                logger?("ACT_HOST \(label) exited with status=\(res.status)")
+            }
+        }
+
         do {
             if let cmd = rule?.command, !cmd.isEmpty, (kind == .runCommand || rule?.type == "run_command") {
-                let status = try executor.runShellCommand(cmd, timeoutSeconds: rule?.timeoutSeconds ?? 15.0)
-                logger?("ACT_HOST run_command exited with status=\(status)")
+                let res = try executor.runShellCommandDetailed(cmd, timeoutSeconds: rule?.timeoutSeconds ?? 15.0)
+                logShellResult("run_command", res)
                 return
             }
 
@@ -442,26 +522,29 @@ public final class HostActionDispatcher: @unchecked Sendable {
 
             case .runCommand:
                 if let cmd = rule?.command, !cmd.isEmpty {
-                    let status = try executor.runShellCommand(cmd, timeoutSeconds: rule?.timeoutSeconds ?? 15.0)
-                    logger?("ACT_HOST run_command exited with status=\(status)")
+                    let res = try executor.runShellCommandDetailed(cmd, timeoutSeconds: rule?.timeoutSeconds ?? 15.0)
+                    logShellResult("run_command", res)
                 } else {
                     logger?("ACT_HOST run_command ignored: no command configured in daemon.yaml")
                 }
 
             case .openSettings:
                 if let cmd = rule?.command, !cmd.isEmpty {
-                    _ = try executor.runShellCommand(cmd, timeoutSeconds: rule?.timeoutSeconds ?? 10.0)
+                    let res = try executor.runShellCommandDetailed(cmd, timeoutSeconds: rule?.timeoutSeconds ?? 10.0)
+                    logShellResult("open_settings", res)
                 } else {
                     try executor.openApplication(namedOrAt: "/System/Applications/System Settings.app")
                 }
 
             case .screenshot:
                 let cmd = rule?.command ?? "/usr/sbin/screencapture -i -c"
-                _ = try executor.runShellCommand(cmd, timeoutSeconds: rule?.timeoutSeconds ?? 30.0)
+                let res = try executor.runShellCommandDetailed(cmd, timeoutSeconds: rule?.timeoutSeconds ?? 30.0)
+                logShellResult("screenshot", res)
 
             case .switchPreset, .macro:
                 if let cmd = rule?.command, !cmd.isEmpty {
-                    _ = try executor.runShellCommand(cmd, timeoutSeconds: rule?.timeoutSeconds ?? 15.0)
+                    let res = try executor.runShellCommandDetailed(cmd, timeoutSeconds: rule?.timeoutSeconds ?? 15.0)
+                    logShellResult(kind.rawValue, res)
                 } else {
                     logger?("ACT_HOST \(kind.rawValue) has no configured command in daemon.yaml")
                 }

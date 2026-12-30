@@ -208,7 +208,7 @@ struct ProfileAndModelsTests {
         #expect(zeroDiff.hasChanges == false)
     }
 
-    @Test("Load, compile, and round-trip left & right Vibe Coding presets with long-press layer")
+    @Test("Load, compile, and round-trip left & right Vibe Coding presets")
     func leftAndRightVibeCodingPresetsRoundTrip() throws {
         let caps = DeviceCapabilities(rawValue: 0x00070FBF)
 
@@ -224,23 +224,23 @@ struct ProfileAndModelsTests {
             #expect(profile.schemaVersion == 1)
             #expect(profile.name == expectedName)
             #expect(profile.effectivePlatform == .macos)
-            #expect(profile.compilePolicy?.allowLongPress == true)
+            #expect(profile.compilePolicy?.allowLongPress == false)
+            #expect(profile.params?.timing?.doubleClickMs == 35)
 
             let compiled = try profile.compile(partial: false, deviceCaps: caps, dpiMax: 80)
             #expect(compiled.slots.count == 15)
             #expect(compiled.hostActions.isEmpty)
             #expect(compiled.requiresAppleFn == true)
 
-            // Slots 1..4 have 600ms long-press enabled; slot 5 keeps long disabled for voice PTT
-            for sid in UInt8(1)...UInt8(4) {
+            // Slots 1..5 use click + double only (flaky V1.0.6 long_on disabled by default)
+            for sid in UInt8(1)...UInt8(5) {
                 let slot = try #require(compiled.slots[sid])
-                #expect(slot.caps1 == [.enabled, .doubleOn, .longOn])
+                #expect(slot.caps1 == [.enabled, .doubleOn])
             }
             let slot4 = try #require(compiled.slots[4])
             #expect(slot4.click.code == expectedSideLeftClickCode)
 
             let slot5 = try #require(compiled.slots[5])
-            #expect(slot5.caps1 == [.enabled, .doubleOn])
             #expect(slot5.caps2 == [.clickAppleFn])
 
             var decodedSlots: [UInt8: SlotConfig] = [:]
@@ -256,7 +256,8 @@ struct ProfileAndModelsTests {
                     zoom: profile.params?.touch?.zoom,
                     edgeTouch: profile.params?.touch?.edgeTouch,
                     airSensitivity: profile.params?.air?.sensitivity,
-                    airInertia: profile.params?.air?.inertia
+                    airInertia: profile.params?.air?.inertia,
+                    doubleClickMs: profile.params?.timing?.doubleClickMs
                 ),
                 slots: decodedSlots
             )

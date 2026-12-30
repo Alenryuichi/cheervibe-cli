@@ -37,9 +37,9 @@
 
 | 预设文件 | 适用握姿 | 核心差异 |
 |---|---|---|
-| [`profiles/vibe-coding.yaml`](profiles/vibe-coding.yaml) | 通用均衡（默认关闭长按） | 空中 + 地面双模式开箱预设，防误触优先 |
-| [`profiles/vibe-coding-left.yaml`](profiles/vibe-coding-left.yaml) | **左手握持**（空中优先 · 启用 600ms 长按） | 食指右上语音/Esc；左手拇指管左侧键（调度中心/切左屏/App Exposé）与左缘滚动；正面回车+右键、切应用+切右屏+切窗、退格+清行+全选 |
-| [`profiles/vibe-coding-right.yaml`](profiles/vibe-coding-right.yaml) | **右手握持**（空中优先 · 启用 600ms 长按） | 食指/中指包裹左侧键直出**鼠标右键**（双击调度中心/长按 App Exposé）；拇指正面回车+切右屏、切应用+切窗+撤销、退格+清行+切左屏 |
+| [`profiles/vibe-coding.yaml`](profiles/vibe-coding.yaml) | 通用均衡 | 空中 + 地面双模式开箱预设 |
+| [`profiles/vibe-coding-left.yaml`](profiles/vibe-coding-left.yaml) | **左手握持**（全屏空间版 · 350ms 双击） | 食指右上语音/Esc；拇指左侧切左屏/双击调度中心、中部切右屏/双击 `⌘Tab`；上部回车/右键、下部退格/清整行 |
+| [`profiles/vibe-coding-right.yaml`](profiles/vibe-coding-right.yaml) | **右手握持**（空中优先 · 350ms 双击） | 食指/中指包裹左侧键直出**鼠标右键**/双击切左屏；拇指正面回车/切右屏、切应用/调度中心、退格/清整行 |
 
 ---
 

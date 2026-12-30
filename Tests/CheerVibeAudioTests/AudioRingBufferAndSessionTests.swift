@@ -388,6 +388,24 @@ struct AudioRingBufferAndSessionTests {
         let evDown = SlotEventFrame(slotID: 2, stateRaw: 0, phaseRaw: SlotEventPhase.down.rawValue, actionCode: HostActionKind.runCommand.actionCode, param1: 0, param2: 0)
         #expect(dispatcher.executeSync(evDown) == true)
         #expect(exec.ranCommands.count == 1)
+
+        // Regression test: macOS 27 `lsappinfo info -only bundleid -only name <ASN>` output format
+        let modernOut = """
+        "Antigravity" ASN:0x0-0x7a7556db: (in front)
+            bundleID="com.google.antigravity"
+            bundle path=[ NULL ]
+        """
+        let parsedModern = MacOSHostActionExecutor.parseLsappinfoOutput(modernOut)
+        #expect(parsedModern.bundleID == "com.google.antigravity")
+        #expect(parsedModern.name == "Antigravity")
+
+        let legacyOut = """
+            "CFBundleIdentifier"="com.apple.Terminal"
+            "LSDisplayName"="Terminal"
+        """
+        let parsedLegacy = MacOSHostActionExecutor.parseLsappinfoOutput(legacyOut)
+        #expect(parsedLegacy.bundleID == "com.apple.Terminal")
+        #expect(parsedLegacy.name == "Terminal")
     }
 
     @Test("DispatchSourceRead UDSProxyServer <-> UDSProxyClient end-to-end local Unix socket RPC and 0600 permissions")
