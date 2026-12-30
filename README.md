@@ -39,7 +39,7 @@
 |---|---|---|
 | [`profiles/vibe-coding.yaml`](profiles/vibe-coding.yaml) | 通用均衡 | 空中 + 地面双模式开箱预设 |
 | [`profiles/vibe-coding-left.yaml`](profiles/vibe-coding-left.yaml) | **左手握持**（梯度终版 · 禁用顶滑） | 实体键右上按住语音/双击 `Enter`、左侧清整行/撤销/长按 `Esc`；中部切左/右空间；上部粘贴/复制/全屏截屏；下部右键/调度中心 |
-| [`profiles/vibe-coding-right.yaml`](profiles/vibe-coding-right.yaml) | **右手握持**（空中优先 · 350ms 双击） | 食指/中指包裹左侧键直出**鼠标右键**/双击切左屏；拇指正面回车/切右屏、切应用/调度中心、退格/清整行 |
+| [`profiles/vibe-coding-right.yaml`](profiles/vibe-coding-right.yaml) | **右手握持**（梯度终版 · 禁用顶滑） | 实体键右上按住语音/双击 `Enter`、左侧**鼠标右键**/撤销/长按 `Esc`；中部切左/右空间；上部清整行/粘贴/全屏截屏；下部退格/调度中心 |
 
 ---
 

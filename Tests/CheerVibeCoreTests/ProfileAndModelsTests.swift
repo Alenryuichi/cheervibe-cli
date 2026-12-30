@@ -214,7 +214,7 @@ struct ProfileAndModelsTests {
 
         for (file, expectedName, expectedSideLeftClickCode, expectedAllowLong, expectedDoubleMs, expectedLongSlots) in [
             ("vibe-coding-left.yaml", "vibe-coding-left", UInt8(0x24), true, 20, Set<UInt8>([1, 4])),
-            ("vibe-coding-right.yaml", "vibe-coding-right", UInt8(0x02), false, 35, Set<UInt8>()),
+            ("vibe-coding-right.yaml", "vibe-coding-right", UInt8(0x02), true, 20, Set<UInt8>([1, 4])),
         ] {
             let yamlURL = Self.repoRoot
                 .appendingPathComponent("profiles")
