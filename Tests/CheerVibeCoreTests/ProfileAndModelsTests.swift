@@ -212,9 +212,9 @@ struct ProfileAndModelsTests {
     func leftAndRightVibeCodingPresetsRoundTrip() throws {
         let caps = DeviceCapabilities(rawValue: 0x00070FBF)
 
-        for (file, expectedName, expectedSideLeftClickCode, expectedAllowLong, expectedDoubleMs) in [
-            ("vibe-coding-left.yaml", "vibe-coding-left", UInt8(0x24), true, 20),
-            ("vibe-coding-right.yaml", "vibe-coding-right", UInt8(0x02), false, 35),
+        for (file, expectedName, expectedSideLeftClickCode, expectedAllowLong, expectedDoubleMs, expectedLongSlots) in [
+            ("vibe-coding-left.yaml", "vibe-coding-left", UInt8(0x24), true, 20, Set<UInt8>([1, 4])),
+            ("vibe-coding-right.yaml", "vibe-coding-right", UInt8(0x02), false, 35, Set<UInt8>()),
         ] {
             let yamlURL = Self.repoRoot
                 .appendingPathComponent("profiles")
@@ -232,10 +232,10 @@ struct ProfileAndModelsTests {
             #expect(compiled.hostActions.isEmpty)
             #expect(compiled.requiresAppleFn == true)
 
-            let expectedKeyCaps: SlotCaps1 = expectedAllowLong ? [.enabled, .doubleOn, .longOn] : [.enabled, .doubleOn]
             for sid in UInt8(1)...UInt8(4) {
                 let slot = try #require(compiled.slots[sid])
-                #expect(slot.caps1 == expectedKeyCaps)
+                let expectedCaps: SlotCaps1 = expectedLongSlots.contains(sid) ? [.enabled, .doubleOn, .longOn] : [.enabled, .doubleOn]
+                #expect(slot.caps1 == expectedCaps)
             }
             let slot4 = try #require(compiled.slots[4])
             #expect(slot4.click.code == expectedSideLeftClickCode)

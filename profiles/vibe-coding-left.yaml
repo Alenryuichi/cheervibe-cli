@@ -1,22 +1,24 @@
-# CheerVibe macOS Vibe Coding 左手握持预设（空中优先 · 语音回车闭环 + 复制粘贴）
-# 适用场景：左手持 CheerVibe（食指扣右上按键管语音+发送、大拇指覆盖左侧键/左缘滚动/正面三区），右手留在键盘或主鼠标。
+# CheerVibe macOS Vibe Coding 左手握持预设（左手顺手度梯度终版）
+# 适用场景：左手持 CheerVibe（食指扣右上按键、大拇指覆盖左侧键/左缘滚动/面板中部），右手留在键盘或主鼠标。
 # 用法：
 #   cv profile diff profiles/vibe-coding-left.yaml
 #   cv profile apply profiles/vibe-coding-left.yaml --dry-run
 #   cv profile use vibe-coding-left
 #
 # 说明：
+# - 高频操作全部收敛在两颗独立实体键（右上 + 左侧）与拇指自然位（面板中部），最难按的面板下部只放低频兜底。
+# - 禁用空中顶部左右滑防止误触，仅保留左缘纵向滚动。
+# - 仅在幂等/无连发副作用的键位启用 600ms 长按（上部长按全屏截屏、左侧长按 Esc），避免类似 Cmd+Tab 长按连发乱滚。
 # - 100% 纯硬件 Flash 持久化（除 voice:ptt(fn) 联动 cvd 开麦闪绿灯外零宿主脚本依赖）。
-# - 右上按键按住说话、松手原地双击直接 Enter 发送；上部单击复制、双击粘贴、长按框选截屏（截完原地双击即贴）。
 
 schema_version: 1
 name: vibe-coding-left
-description: "macOS Vibe Coding（左手握持·全键满配）：右上按住 Fn 语音/双击 Enter，上部复制/粘贴/框选截屏，中部切右屏/右键/Esc，左侧切左屏/调度中心/App Exposé，下部退格/清行/全选"
+description: "macOS Vibe Coding（左手握持·梯度终版）：右上按住 Fn 语音/双击 Enter，左侧清当前行/撤销/长按 Esc，中部切左屏/切右屏，上部粘贴/复制/全屏截屏，下部右键/调度中心，禁用顶滑"
 platform: macos
 
 compile_policy:
   prefer_custom_hid: true   # 将 macOS 系统手势/快捷键统一编译为 0x24 自定义 HID 组合键
-  allow_long_press: true    # 解锁 V1.0.6 实体键 600ms 长按层（低频增强动作，不影响单击/双击）
+  allow_long_press: true    # 仅在幂等键位（z1.long 全屏截屏 / side_left.long Esc）开启 600ms 长按
 
 params:
   dpi: 40                   # 1200 DPI（26=800 / 40=1200 / 53=1600 / 66=2000）
@@ -33,37 +35,37 @@ params:
   timing:
     double_click_ms: 20     # 出厂 200ms 干脆双击判定
 
-# 槽 1–5：左手握持人体工学分工
+# 槽 1–5：按左手按压顺手度梯度分配
 keys:
-  z1:                       # 槽 1：面板上部（复制/粘贴/截屏闭环）
-    click: hid:copy                  # 复制（0x24: Cmd+C）
-    double: hid:paste                # 粘贴（0x24: Cmd+V）
-    long: hotkey:ctrl+cmd+shift+4    # 长按框选截屏进剪贴板（截完原地双击粘贴）
+  z1:                       # 槽 1：面板上部（T2 中频 · 粘贴/复制/截屏闭环）
+    click: hid:paste                 # 粘贴（0x24: Cmd+V）
+    double: hid:copy                 # 复制（0x24: Cmd+C）
+    long: hotkey:ctrl+cmd+shift+3    # 长按全屏截图进剪贴板（截完直接单击粘贴）
 
-  z2:                       # 槽 2：面板中部（拇指靠右，与左侧键形成左右对称切屏）
-    click: hid:space_next   # 切右全屏空间（0x24: Ctrl+→）
-    double: hid:mouse_right # 双击鼠标右键（原生码 0x02）
-    long: hid:esc           # 长按 Esc（原生码 0x19）
+  z2:                       # 槽 2：面板中部（T1.5 高频 · 拇指自然位切左右全屏空间）
+    click: hid:space_prev   # 切左全屏空间（0x24: Ctrl+←）
+    double: hid:space_next  # 切右全屏空间（0x24: Ctrl+→）
+    long: none              # 留空，避免长按连发误触
 
-  z3:                       # 槽 3：面板下部（拇指下移，专属删除区）
-    click: hid:backspace          # 逐字退格（原生码 0x18）
-    double: hotkey:cmd+backspace  # 双击清空当前整行（0x24: Cmd+Backspace）
-    long: hid:select_all          # 长按全选（0x24: Cmd+A）
+  z3:                       # 槽 3：面板下部（T3 低频 · 兜底操作）
+    click: hid:mouse_right      # 鼠标右键（原生码 0x02）
+    double: hid:mission_control # 调度中心（0x24: Ctrl+↑）
+    long: none
 
-  side_left:                # 槽 4：实体左侧键（左手大拇指靠左自然落位）
-    click: hid:space_prev       # 切左全屏空间（0x24: Ctrl+←）
-    double: hid:mission_control # 双击调度中心（0x24: Ctrl+↑）
-    long: hid:app_expose        # 长按 App Exposé（0x24: Ctrl+↓）
+  side_left:                # 槽 4：实体左侧键（T1 最高频 · 独立微动高频纠错区）
+    click: hotkey:cmd+backspace # 清空当前整行（0x24: Cmd+Backspace）
+    double: hid:undo            # 撤销（0x24: Cmd+Z）
+    long: hid:esc               # 长按 Esc（原生码 0x19），中断 AI 生成或关闭弹层
 
-  side_top_right:           # 槽 5：实体右上角键（左手食指勾住，语音→发送闭环）
+  side_top_right:           # 槽 5：实体右上角键（T1 最高频 · 语音→发送闭环）
     click: voice:ptt(fn)    # 按住语音：硬件直出 Apple Fn，cvd 运行时同步开麦+闪绿灯
     double: hid:enter       # 双击回车发送（原生码 0x17），说完原地双击直发
     long: none              # 必须留空，避免与按住语音冲突
 
-# 槽 6–9：空中 4 向滑动（左手拇指正对左边缘，刷长代码极顺手）
+# 槽 6–9：空中 4 向滑动（禁用顶滑防误触，仅保留左手拇指左缘纵向滚动）
 air_gestures:
-  top_left: hid:browser_back      # 槽 6：顶部左滑 → 后退（0x24: Cmd+[，适配 V1.0.6 白名单）
-  top_right: hid:browser_forward  # 槽 7：顶部右滑 → 前进（0x24: Cmd+]，适配 V1.0.6 白名单）
+  top_left: none                  # 槽 6：禁用，避免按上部或移光标时误触
+  top_right: none                 # 槽 7：禁用，避免按上部或移光标时误触
   left_up: hid:scroll_up          # 槽 8：左侧上滑 → 纵向滚动负（原生码 0x23）
   left_down: hid:scroll_down      # 槽 9：左侧下滑 → 纵向滚动正（原生码 0x22）
 
