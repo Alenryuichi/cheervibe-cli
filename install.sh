@@ -14,7 +14,7 @@ Builds and installs cheervibe-cli (`cv` + `cvd` + `CVMic.driver`):
   1. Builds the pure C11 CoreAudio HAL driver (`./Driver/CVMic/build.sh`)
   2. Builds size-optimized Swift binaries (`swift build -c release -Xswiftc -Osize`)
   3. Strips (`strip -x`), ad-hoc signs (`codesign -s - --force`), and installs `cv` & `cvd` to ~/.local/bin
-  4. Copies `profiles/vibe-coding.yaml` into ~/.config/cheervibe/profiles/
+  4. Copies `profiles/*.yaml` into ~/.config/cheervibe/profiles/
   5. With `--with-driver`: installs `CVMic.driver` into `/Library/Audio/Plug-Ins/HAL/` via sudo
 EOF
 }
@@ -63,12 +63,16 @@ for bin in cv cvd; do
     mv -f "${tmp}" "${dst}"
 done
 
-if [[ ! -f "${CONFIG_PROFILES_DIR}/vibe-coding.yaml" ]]; then
-    cp -f "profiles/vibe-coding.yaml" "${CONFIG_PROFILES_DIR}/vibe-coding.yaml"
-    echo "Copied default profile to ${CONFIG_PROFILES_DIR}/vibe-coding.yaml"
-else
-    echo "Kept existing ${CONFIG_PROFILES_DIR}/vibe-coding.yaml (not overwritten)"
-fi
+for profile_src in profiles/*.yaml; do
+    profile_name="$(basename "${profile_src}")"
+    profile_dst="${CONFIG_PROFILES_DIR}/${profile_name}"
+    if [[ ! -f "${profile_dst}" ]]; then
+        cp -f "${profile_src}" "${profile_dst}"
+        echo "Copied preset profile to ${profile_dst}"
+    else
+        echo "Kept existing ${profile_dst} (not overwritten)"
+    fi
+done
 
 if [[ "${WITH_DRIVER}" == "true" ]]; then
     echo "[4/4] Installing CVMic.driver into /Library/Audio/Plug-Ins/HAL/ (requires sudo)..."

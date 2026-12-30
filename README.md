@@ -29,9 +29,17 @@
 
 ---
 
-## 开箱预设：`vibe-coding.yaml`
+## 开箱预设：`vibe-coding`（通用 / 左手 / 右手）
 
 ![Vibe Coding Keymap](assets/vibe-coding-keymap.svg)
+
+仓库内置三套开箱即用的 macOS 预设（均支持 100% 纯硬件 Flash 持久化，写完即脱机生效）：
+
+| 预设文件 | 适用握姿 | 核心差异 |
+|---|---|---|
+| [`profiles/vibe-coding.yaml`](profiles/vibe-coding.yaml) | 通用均衡（默认关闭长按） | 空中 + 地面双模式开箱预设，防误触优先 |
+| [`profiles/vibe-coding-left.yaml`](profiles/vibe-coding-left.yaml) | **左手握持**（空中优先 · 启用 600ms 长按） | 食指右上语音/Esc；左手拇指管左侧键（调度中心/切左屏/App Exposé）与左缘滚动；正面回车+右键、切应用+切右屏+切窗、退格+清行+全选 |
+| [`profiles/vibe-coding-right.yaml`](profiles/vibe-coding-right.yaml) | **右手握持**（空中优先 · 启用 600ms 长按） | 食指/中指包裹左侧键直出**鼠标右键**（双击调度中心/长按 App Exposé）；拇指正面回车+切右屏、切应用+切窗+撤销、退格+清行+切左屏 |
 
 ---
 
@@ -57,7 +65,7 @@ cv daemon install && cv daemon start && cv doctor
 
 ```bash
 cv status                           # 2–3 ms 查看电量、固件、DPI 与连接状态
-cv profile use vibe-coding          # 一键刷入预设（写前自动备份 + 写后强制回读校验）
+cv profile use vibe-coding          # 一键刷入预设（也可选 vibe-coding-left / vibe-coding-right）
 cv profile use -                    # 在两套预设间一键往返切换
 cv set params.dpi 53                # 原子速改单参数或单槽（如 keys.side_left.double hid:app_expose）
 ```
@@ -80,7 +88,7 @@ cp .build/release/cv  ~/.local/bin/cv
 cp .build/release/cvd ~/.local/bin/cvd
 strip -x ~/.local/bin/cv ~/.local/bin/cvd
 codesign --force --sign - ~/.local/bin/cv ~/.local/bin/cvd
-cp profiles/vibe-coding.yaml ~/.config/cheervibe/profiles/vibe-coding.yaml
+cp profiles/*.yaml ~/.config/cheervibe/profiles/
 ```
 
 </details>
@@ -111,7 +119,7 @@ cheervibe-cli/
 │   ├── cv/                  # 2.5 MB CLI 入口
 │   └── cvd/                 # 685 KB 守护进程入口
 ├── Tests/                   # 49 项单元测试（Golden Vectors / 880/880 0-LSB SBC / UDS 回路）
-├── profiles/                # vibe-coding.yaml 开箱预设
+├── profiles/                # vibe-coding / vibe-coding-left / vibe-coding-right 开箱预设
 └── docs/                    # cli-spec / protocol / audio-daemon-spec / virtual-mic-driver-spec
 ```
 

@@ -208,6 +208,67 @@ struct ProfileAndModelsTests {
         #expect(zeroDiff.hasChanges == false)
     }
 
+    @Test("Load, compile, and round-trip left & right Vibe Coding presets with long-press layer")
+    func leftAndRightVibeCodingPresetsRoundTrip() throws {
+        let caps = DeviceCapabilities(rawValue: 0x00070FBF)
+
+        for (file, expectedName, expectedSideLeftClickCode) in [
+            ("vibe-coding-left.yaml", "vibe-coding-left", UInt8(0x24)),
+            ("vibe-coding-right.yaml", "vibe-coding-right", UInt8(0x02)),
+        ] {
+            let yamlURL = Self.repoRoot
+                .appendingPathComponent("profiles")
+                .appendingPathComponent(file)
+
+            let profile = try Profile.load(fromFile: yamlURL)
+            #expect(profile.schemaVersion == 1)
+            #expect(profile.name == expectedName)
+            #expect(profile.effectivePlatform == .macos)
+            #expect(profile.compilePolicy?.allowLongPress == true)
+
+            let compiled = try profile.compile(partial: false, deviceCaps: caps, dpiMax: 80)
+            #expect(compiled.slots.count == 15)
+            #expect(compiled.hostActions.isEmpty)
+            #expect(compiled.requiresAppleFn == true)
+
+            // Slots 1..4 have 600ms long-press enabled; slot 5 keeps long disabled for voice PTT
+            for sid in UInt8(1)...UInt8(4) {
+                let slot = try #require(compiled.slots[sid])
+                #expect(slot.caps1 == [.enabled, .doubleOn, .longOn])
+            }
+            let slot4 = try #require(compiled.slots[4])
+            #expect(slot4.click.code == expectedSideLeftClickCode)
+
+            let slot5 = try #require(compiled.slots[5])
+            #expect(slot5.caps1 == [.enabled, .doubleOn])
+            #expect(slot5.caps2 == [.clickAppleFn])
+
+            var decodedSlots: [UInt8: SlotConfig] = [:]
+            for (sid, slot) in compiled.slots {
+                decodedSlots[sid] = try SlotConfig.decode(slot.encode())
+            }
+            let snapshot = DeviceStateSnapshot(
+                params: DeviceParamsSnapshot(
+                    dpi: profile.params?.dpi,
+                    wheelReverse: profile.params?.wheel?.reverse,
+                    wheelSpeed: profile.params?.wheel?.speed,
+                    fastScroll: profile.params?.wheel?.fastScroll,
+                    zoom: profile.params?.touch?.zoom,
+                    edgeTouch: profile.params?.touch?.edgeTouch,
+                    airSensitivity: profile.params?.air?.sensitivity,
+                    airInertia: profile.params?.air?.inertia
+                ),
+                slots: decodedSlots
+            )
+            let dumped = Profile.fromDeviceState(name: profile.name, description: profile.description, state: snapshot)
+            let reloaded = try Profile.load(fromYAML: try dumped.toYAML())
+            let recompiled = try reloaded.compile(partial: false, deviceCaps: caps, dpiMax: 80)
+            for sid in UInt8(1)...UInt8(15) {
+                #expect(recompiled.slots[sid]?.encode() == compiled.slots[sid]?.encode())
+            }
+        }
+    }
+
     // MARK: - extends Inheritance & Diff Engine
 
     @Test("extends deep-merge inheritance and cycle detection")

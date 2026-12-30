@@ -1,0 +1,76 @@
+# CheerVibe macOS Vibe Coding 右手握持预设（空中优先 · 含 600ms 长按层）
+# 适用场景：右手持 CheerVibe（食指/中指扣右上键与左侧键、右手大拇指覆盖正面三区），左手留在键盘左侧修饰键区。
+# 用法：
+#   cv profile diff profiles/vibe-coding-right.yaml
+#   cv profile apply profiles/vibe-coding-right.yaml --dry-run
+#   cv profile use vibe-coding-right
+#
+# 说明：
+# - 右手握持时，左侧键与右上键由右手食指/中指自然落位，因此把最高频的右键与调度中心/App Exposé 放在左侧键，
+#   正面三区由大拇指完成回车/切右屏、切应用/切窗/撤销、退格/清整行/切左屏。
+# - 本预设默认 100% 纯硬件 Flash 持久化（除 voice:ptt(fn) 联动 cvd 开麦闪绿灯外无需 daemon.yaml）。
+
+schema_version: 1
+name: vibe-coding-right
+description: "macOS Vibe Coding（右手握持·空中优先）：右上按住 Fn 语音/双击 Esc，左侧右键/调度中心/长按 App Exposé，正面拇指回车切右屏、切应用切窗长按撤销、退格清整行切左屏"
+platform: macos
+
+compile_policy:
+  prefer_custom_hid: true   # 将 macOS 系统手势/快捷键统一编译为 0x24 自定义 HID 组合键
+  allow_long_press: true    # 解锁 V1.0.6 实体键 600ms 长按层（C1=0x07）
+
+params:
+  dpi: 40                   # 1200 DPI（26=800 / 40=1200 / 53=1600 / 66=2000）
+  wheel:
+    reverse: true           # 自然滚动方向
+    speed: 5                # 1..10
+    fast_scroll: true       # 地面滚轮惯性
+  touch:
+    zoom: true              # 地面双指缩放
+    edge_touch: false       # V1.0.6 固件 0xC4=1 回读不一致，保持关闭
+  air:
+    sensitivity: 60         # 空中触摸灵敏度 1..100（6 档 ×1.20）
+    inertia: true           # 空中纵向滚动惯性
+
+# 槽 1–5：右手握持人体工学分工
+keys:
+  z1:                       # 槽 1：面板上部（右手拇指上移）
+    click: hid:enter        # 回车发送（原生码 0x17）
+    double: hid:space_next  # 切右全屏空间（0x24: Ctrl+→）
+    long: hid:show_desktop  # 长按显示桌面（0x24: F11）；启用 cvd 时可改为 host:screenshot
+
+  z2:                       # 槽 2：面板中部（右手拇指正中）
+    click: hid:app_switch   # 切换应用（0x24: Cmd+Tab）；启用 cvd 时可改为 host:launch_app
+    double: hid:window_next # 同应用切换窗口（0x24: Cmd+`）
+    long: hid:undo          # 长按撤销（0x24: Cmd+Z）
+
+  z3:                       # 槽 3：面板下部（右手拇指下移，专属删除区）
+    click: hid:backspace          # 逐字退格（原生码 0x18）
+    double: hotkey:cmd+backspace  # 双击清空当前整行（0x24: Cmd+Backspace）
+    long: hid:space_prev          # 长按切左全屏空间（0x24: Ctrl+←），与上部双击对称
+
+  side_left:                # 槽 4：实体左侧键（右手食指/中指包裹落位，像传统鼠标右键）
+    click: hid:mouse_right      # 鼠标右键（原生码 0x02）
+    double: hid:mission_control # 双击调度中心（0x24: Ctrl+↑）
+    long: hid:app_expose        # 长按 App Exposé 铺开当前应用窗口（0x24: Ctrl+↓）
+
+  side_top_right:           # 槽 5：实体右上角键（右手食指指尖，高频）
+    click: voice:ptt(fn)    # 按住语音：硬件直出 Apple Fn，cvd 运行时同步开麦+闪绿灯
+    double: hid:esc         # 双击 Esc（原生码 0x19），快速中断 AI 生成或关闭弹层
+    long: none              # 保持留空，避免与按住语音冲突
+
+# 槽 6–9：空中 4 向滑动
+air_gestures:
+  top_left: hid:browser_back      # 槽 6：顶部左滑 → 后退（0x24: Cmd+[，适配 V1.0.6 白名单）
+  top_right: hid:browser_forward  # 槽 7：顶部右滑 → 前进（0x24: Cmd+]，适配 V1.0.6 白名单）
+  left_up: hid:scroll_up          # 槽 8：左侧上滑 → 纵向滚动负（原生码 0x23）
+  left_down: hid:scroll_down      # 槽 9：左侧下滑 → 纵向滚动正（原生码 0x22）
+
+# 槽 10–15：地面 6 手势（保留完整 macOS 全面屏手势兜底）
+ground_gestures:
+  swipe_left: hid:hscroll_left    # 槽 10 (G1)：横向滚动负
+  swipe_right: hid:hscroll_right  # 槽 11 (G2)：横向滚动正
+  two_up: hid:mission_control     # 槽 12 (G3)：调度中心（Ctrl+↑）
+  two_down: hid:show_desktop      # 槽 13 (G4)：显示桌面（F11）
+  two_left: hid:space_prev        # 槽 14 (G5)：切左全屏空间（Ctrl+←）
+  two_right: hid:space_next       # 槽 15 (G6)：切右全屏空间（Ctrl+→）
