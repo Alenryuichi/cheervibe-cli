@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+backups/
+Driver/CVMic/build/
+*.log
+*.sock
+*.pid
+*.sample.txt
+*.dSYM
+*.swp
