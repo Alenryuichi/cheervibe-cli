@@ -593,6 +593,7 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
             self.state = .connected
             self.backoffIndex = 0
             self.lastErrorMessage = nil
+            self.voiceController?.handleConnected()
             let activeAudio = self.audioDataNotifyChar ?? self.audioMicNotifyChar
             self.infoLogger?("BLE connected & handshake complete (\(self.connectedDeviceName ?? "CheerVibe")); audio_notify=\(activeAudio?.uuid.uuidString ?? "none") (isNotifying=\(activeAudio?.isNotifying ?? false))")
         }

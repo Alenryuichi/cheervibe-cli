@@ -341,6 +341,46 @@ struct AudioRingBufferAndSessionTests {
         #expect(recorded.all.last == FrameBuilder.setMicMode(.stop))
     }
 
+    @Test("VoiceSessionController lock_while_connected keeps virtual mic locked across sessions and restores on disconnect")
+    func voiceSessionLockWhileConnected() {
+        let q = DispatchQueue(label: "test.voice.lock")
+        let mic = MockVirtualMic()
+        let controller = VoiceSessionController(
+            queue: q,
+            micOutput: mic,
+            timing: VoiceSessionTiming(
+                shortTapMinFrames: 1,
+                shortTapGraceSeconds: 0.05,
+                micOffDrainSeconds: 0.04,
+                voiceTailDrainSeconds: 0.07,
+                micOffVerifySeconds: 0.10
+            ),
+            lockMicWhileConnected: true,
+            commandSender: { _ in }
+        )
+
+        // 1. BLE connect immediately locks virtual mic
+        q.sync { controller.handleConnected() }
+        #expect(mic.callOrder == ["switchToVirtualMic"])
+
+        // 2. Voice PTT down -> audio -> up -> drain ends WITHOUT restoring default input
+        let downEv = SlotEventFrame(slotID: 5, stateRaw: 0, phaseRaw: SlotEventPhase.down.rawValue, actionCode: 1, param1: 0, param2: 0)
+        let upEv = SlotEventFrame(slotID: 5, stateRaw: 0, phaseRaw: SlotEventPhase.up.rawValue, actionCode: 1, param1: 0, param2: 0)
+        q.sync {
+            controller.handleSlotEvent(downEv)
+            var silentPkt = [UInt8](repeating: 0, count: 20)
+            silentPkt[0] = 0x9C
+            controller.handleAudioPacket(Data(silentPkt))
+            controller.handleSlotEvent(upEv)
+        }
+        Thread.sleep(forTimeInterval: 0.12)
+        #expect(!mic.callOrder.contains("restoreDefaultInputDevice"))
+
+        // 3. BLE disconnect restores real mic
+        q.sync { controller.handleDisconnect() }
+        #expect(mic.callOrder.last == "restoreDefaultInputDevice")
+    }
+
     @Test("Zero-dependency flat YAML daemon.yaml parser and HostActionDispatcher routing")
     func flatYAMLAndHostActionDispatcher() {
         let yaml = """
@@ -348,6 +388,7 @@ struct AudioRingBufferAndSessionTests {
         mic:
           gain_percent: 120
           hold: false
+          lock_while_connected: true
           mic_uid: com.cheervibe.virtualmic.device
           mic_off_drain_ms: 250
           tail_drain_ms: 400
@@ -363,6 +404,7 @@ struct AudioRingBufferAndSessionTests {
         let config = DaemonConfig.parseFlatYAML(yaml)
         #expect(config.mic?.gainPercent == 120)
         #expect(config.mic?.holdMode == false)
+        #expect(config.mic?.lockWhileConnected == true)
         #expect(config.mic?.micUID == "com.cheervibe.virtualmic.device")
         #expect(config.mic?.micOffDrainMs == 250)
         #expect(config.mic?.tailDrainMs == 400)

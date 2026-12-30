@@ -8,6 +8,7 @@ import Foundation
 public struct DaemonMicConfig: Sendable, Equatable {
     public var gainPercent: Float?
     public var holdMode: Bool?
+    public var lockWhileConnected: Bool?
     public var micUID: String?
     public var micOffDrainMs: Int?
     public var tailDrainMs: Int?
@@ -15,12 +16,14 @@ public struct DaemonMicConfig: Sendable, Equatable {
     public init(
         gainPercent: Float? = nil,
         holdMode: Bool? = nil,
+        lockWhileConnected: Bool? = nil,
         micUID: String? = nil,
         micOffDrainMs: Int? = nil,
         tailDrainMs: Int? = nil
     ) {
         self.gainPercent = gainPercent
         self.holdMode = holdMode
+        self.lockWhileConnected = lockWhileConnected
         self.micUID = micUID
         self.micOffDrainMs = micOffDrainMs
         self.tailDrainMs = tailDrainMs
@@ -121,6 +124,8 @@ public struct DaemonConfig: Sendable, Equatable {
                     if let f = Float(v) { mic.gainPercent = f; hasMic = true }
                 case "hold":
                     if let b = parseBool(v) { mic.holdMode = b; hasMic = true }
+                case "lock_while_connected", "lock":
+                    if let b = parseBool(v) { mic.lockWhileConnected = b; hasMic = true }
                 case "mic_uid", "uid":
                     let cleaned = unquote(v)
                     if !cleaned.isEmpty { mic.micUID = cleaned; hasMic = true }

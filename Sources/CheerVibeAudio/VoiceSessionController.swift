@@ -95,6 +95,7 @@ public final class VoiceSessionController: @unchecked Sendable {
     private let resubscribeAudio: ResubscribeHandler
     private let timing: VoiceSessionTiming
     private let gainPercent: Float
+    public let lockMicWhileConnected: Bool
     private let logger: Logger?
 
     private let decoder = TelinkSBCDecoder()
@@ -133,6 +134,7 @@ public final class VoiceSessionController: @unchecked Sendable {
         micOutput: any VirtualMicControlling,
         timing: VoiceSessionTiming = .production,
         gainPercent: Float = 100.0,
+        lockMicWhileConnected: Bool = false,
         commandSender: @escaping CommandSender,
         resubscribeAudio: @escaping ResubscribeHandler = {},
         logger: Logger? = nil
@@ -141,6 +143,7 @@ public final class VoiceSessionController: @unchecked Sendable {
         self.micOutput = micOutput
         self.timing = timing
         self.gainPercent = gainPercent
+        self.lockMicWhileConnected = lockMicWhileConnected
         self.commandSender = commandSender
         self.resubscribeAudio = resubscribeAudio
         self.logger = logger
@@ -309,7 +312,13 @@ public final class VoiceSessionController: @unchecked Sendable {
         }
     }
 
-    // MARK: - 3. Disconnect & Graceful Shutdown (called on `queue`)
+    // MARK: - 3. Connect, Disconnect & Graceful Shutdown (called on `queue`)
+
+    public func handleConnected() {
+        guard lockMicWhileConnected else { return }
+        micOutput.switchToVirtualMic()
+        logger?("BLE connected -> locked default input device to virtual mic (lock_while_connected=true)")
+    }
 
     public func handleDisconnect() {
         let wasActive = phase != .idle
@@ -326,6 +335,8 @@ public final class VoiceSessionController: @unchecked Sendable {
         micOffSentInDrain = false
         if wasActive {
             logger?("BLE disconnected during voice session; virtual mic stopped and original default input restored")
+        } else if lockMicWhileConnected {
+            logger?("BLE disconnected -> unlocked and restored original default input device")
         }
     }
 
@@ -486,11 +497,14 @@ public final class VoiceSessionController: @unchecked Sendable {
         lastSessionPeakLevel = finalPeak
         decoder.dropPending()
         micOutput.stopStream()
-        micOutput.restoreDefaultInputDevice()
+        if !lockMicWhileConnected {
+            micOutput.restoreDefaultInputDevice()
+        }
 
         logger?(String(
-            format: "Voice session #%d ended: frames=%d, duration=%.2fs, peak=%.3f; restored original default input device",
-            totalSessions, finalFrames, duration, finalPeak
+            format: "Voice session #%d ended: frames=%d, duration=%.2fs, peak=%.3f; %@",
+            totalSessions, finalFrames, duration, finalPeak,
+            lockMicWhileConnected ? "kept virtual mic locked (lock_while_connected=true)" : "restored original default input device"
         ))
         enterVerifyingOff(token: token)
     }
@@ -505,10 +519,13 @@ public final class VoiceSessionController: @unchecked Sendable {
         lastSessionPeakLevel = sessionPeakLevel
         decoder.dropPending()
         micOutput.stopStream()
-        micOutput.restoreDefaultInputDevice()
+        if !lockMicWhileConnected {
+            micOutput.restoreDefaultInputDevice()
+        }
         logger?(String(
-            format: "Voice session #%d cancelled: frames=%d, peak=%.3f; restored original default input device",
-            totalSessions, lastSessionFrames, lastSessionPeakLevel
+            format: "Voice session #%d cancelled: frames=%d, peak=%.3f; %@",
+            totalSessions, lastSessionFrames, lastSessionPeakLevel,
+            lockMicWhileConnected ? "kept virtual mic locked (lock_while_connected=true)" : "restored original default input device"
         ))
         enterVerifyingOff(token: myToken)
     }

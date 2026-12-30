@@ -119,11 +119,13 @@ enum CVDMain {
             voiceTiming.voiceTailDrainSeconds = max(voiceTiming.micOffDrainSeconds, Double(tailMs) / 1000.0)
         }
 
+        let lockMicWhileConnected = daemonConfig.mic?.lockWhileConnected ?? true
         let voiceController = VoiceSessionController(
             queue: bleQueue,
             micOutput: virtualMic,
             timing: voiceTiming,
             gainPercent: gainPercent,
+            lockMicWhileConnected: lockMicWhileConnected,
             commandSender: { [weak bleManager] frame in
                 _ = bleManager?.writeRawFrame(frame)
             },
