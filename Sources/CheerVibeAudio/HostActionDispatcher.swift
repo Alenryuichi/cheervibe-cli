@@ -9,11 +9,21 @@ public struct DaemonMicConfig: Sendable, Equatable {
     public var gainPercent: Float?
     public var holdMode: Bool?
     public var micUID: String?
+    public var micOffDrainMs: Int?
+    public var tailDrainMs: Int?
 
-    public init(gainPercent: Float? = nil, holdMode: Bool? = nil, micUID: String? = nil) {
+    public init(
+        gainPercent: Float? = nil,
+        holdMode: Bool? = nil,
+        micUID: String? = nil,
+        micOffDrainMs: Int? = nil,
+        tailDrainMs: Int? = nil
+    ) {
         self.gainPercent = gainPercent
         self.holdMode = holdMode
         self.micUID = micUID
+        self.micOffDrainMs = micOffDrainMs
+        self.tailDrainMs = tailDrainMs
     }
 }
 
@@ -114,6 +124,10 @@ public struct DaemonConfig: Sendable, Equatable {
                 case "mic_uid", "uid":
                     let cleaned = unquote(v)
                     if !cleaned.isEmpty { mic.micUID = cleaned; hasMic = true }
+                case "mic_off_drain_ms":
+                    if let ms = Int(v), ms >= 0, ms <= 5000 { mic.micOffDrainMs = ms; hasMic = true }
+                case "tail_drain_ms":
+                    if let ms = Int(v), ms >= 0, ms <= 5000 { mic.tailDrainMs = ms; hasMic = true }
                 default:
                     break
                 }

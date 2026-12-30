@@ -108,10 +108,21 @@ enum CVDMain {
             infoLogger: infoLogger,
             debugLogger: debugLogger
         )
+        var voiceTiming = VoiceSessionTiming.production
+        if let drainMs = daemonConfig.mic?.micOffDrainMs {
+            voiceTiming.micOffDrainSeconds = Double(drainMs) / 1000.0
+            if voiceTiming.voiceTailDrainSeconds < voiceTiming.micOffDrainSeconds + 0.15 {
+                voiceTiming.voiceTailDrainSeconds = voiceTiming.micOffDrainSeconds + 0.15
+            }
+        }
+        if let tailMs = daemonConfig.mic?.tailDrainMs {
+            voiceTiming.voiceTailDrainSeconds = max(voiceTiming.micOffDrainSeconds, Double(tailMs) / 1000.0)
+        }
+
         let voiceController = VoiceSessionController(
             queue: bleQueue,
             micOutput: virtualMic,
-            timing: .production,
+            timing: voiceTiming,
             gainPercent: gainPercent,
             commandSender: { [weak bleManager] frame in
                 _ = bleManager?.writeRawFrame(frame)

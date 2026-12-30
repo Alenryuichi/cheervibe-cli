@@ -212,9 +212,9 @@ struct ProfileAndModelsTests {
     func leftAndRightVibeCodingPresetsRoundTrip() throws {
         let caps = DeviceCapabilities(rawValue: 0x00070FBF)
 
-        for (file, expectedName, expectedSideLeftClickCode) in [
-            ("vibe-coding-left.yaml", "vibe-coding-left", UInt8(0x24)),
-            ("vibe-coding-right.yaml", "vibe-coding-right", UInt8(0x02)),
+        for (file, expectedName, expectedSideLeftClickCode, expectedAllowLong, expectedDoubleMs) in [
+            ("vibe-coding-left.yaml", "vibe-coding-left", UInt8(0x24), true, 20),
+            ("vibe-coding-right.yaml", "vibe-coding-right", UInt8(0x02), false, 35),
         ] {
             let yamlURL = Self.repoRoot
                 .appendingPathComponent("profiles")
@@ -224,23 +224,24 @@ struct ProfileAndModelsTests {
             #expect(profile.schemaVersion == 1)
             #expect(profile.name == expectedName)
             #expect(profile.effectivePlatform == .macos)
-            #expect(profile.compilePolicy?.allowLongPress == false)
-            #expect(profile.params?.timing?.doubleClickMs == 35)
+            #expect(profile.compilePolicy?.allowLongPress == expectedAllowLong)
+            #expect(profile.params?.timing?.doubleClickMs == expectedDoubleMs)
 
             let compiled = try profile.compile(partial: false, deviceCaps: caps, dpiMax: 80)
             #expect(compiled.slots.count == 15)
             #expect(compiled.hostActions.isEmpty)
             #expect(compiled.requiresAppleFn == true)
 
-            // Slots 1..5 use click + double only (flaky V1.0.6 long_on disabled by default)
-            for sid in UInt8(1)...UInt8(5) {
+            let expectedKeyCaps: SlotCaps1 = expectedAllowLong ? [.enabled, .doubleOn, .longOn] : [.enabled, .doubleOn]
+            for sid in UInt8(1)...UInt8(4) {
                 let slot = try #require(compiled.slots[sid])
-                #expect(slot.caps1 == [.enabled, .doubleOn])
+                #expect(slot.caps1 == expectedKeyCaps)
             }
             let slot4 = try #require(compiled.slots[4])
             #expect(slot4.click.code == expectedSideLeftClickCode)
 
             let slot5 = try #require(compiled.slots[5])
+            #expect(slot5.caps1 == [.enabled, .doubleOn])
             #expect(slot5.caps2 == [.clickAppleFn])
 
             var decodedSlots: [UInt8: SlotConfig] = [:]

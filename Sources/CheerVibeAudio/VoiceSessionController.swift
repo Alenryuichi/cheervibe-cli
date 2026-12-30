@@ -16,12 +16,13 @@ public struct VoiceSessionTiming: Sendable, Equatable {
     public var strayAudioMinPackets: Int
     public var strayAudioDebounceSeconds: TimeInterval
 
-    /// Exact production constants verified against `cheerdots.services.controller` + real-hardware E2E (#43).
+    /// Low-latency production constants tuned for 3.33 ms CVMic.driver:
+    /// 0.30 s (~60 BLE frames) drains in-flight tail audio without locking hardware buttons for a full second.
     public static let production = VoiceSessionTiming(
         shortTapMinFrames: 20,
-        shortTapGraceSeconds: 1.0,
-        micOffDrainSeconds: 1.0,
-        voiceTailDrainSeconds: 1.3,
+        shortTapGraceSeconds: 0.6,
+        micOffDrainSeconds: 0.30,
+        voiceTailDrainSeconds: 0.45,
         micOffVerifySeconds: 3.0,
         firstPacketWatchdogSeconds: 2.5,
         strayAudioThrottleSeconds: 2.0,
@@ -31,9 +32,9 @@ public struct VoiceSessionTiming: Sendable, Equatable {
 
     public init(
         shortTapMinFrames: Int = 20,
-        shortTapGraceSeconds: TimeInterval = 1.0,
-        micOffDrainSeconds: TimeInterval = 1.0,
-        voiceTailDrainSeconds: TimeInterval = 1.3,
+        shortTapGraceSeconds: TimeInterval = 0.6,
+        micOffDrainSeconds: TimeInterval = 0.30,
+        voiceTailDrainSeconds: TimeInterval = 0.45,
         micOffVerifySeconds: TimeInterval = 3.0,
         firstPacketWatchdogSeconds: TimeInterval = 2.5,
         strayAudioThrottleSeconds: TimeInterval = 2.0,

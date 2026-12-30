@@ -349,6 +349,8 @@ struct AudioRingBufferAndSessionTests {
           gain_percent: 120
           hold: false
           mic_uid: com.cheervibe.virtualmic.device
+          mic_off_drain_ms: 250
+          tail_drain_ms: 400
         actions:
           "1.click":
             type: launch_app
@@ -362,6 +364,8 @@ struct AudioRingBufferAndSessionTests {
         #expect(config.mic?.gainPercent == 120)
         #expect(config.mic?.holdMode == false)
         #expect(config.mic?.micUID == "com.cheervibe.virtualmic.device")
+        #expect(config.mic?.micOffDrainMs == 250)
+        #expect(config.mic?.tailDrainMs == 400)
         #expect(config.actions?["1.click"]?.apps == ["Cursor", "Terminal"])
         #expect(config.actions?["2.click"]?.command == "echo hello")
 
