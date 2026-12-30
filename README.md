@@ -31,7 +31,14 @@
 
 ## 开箱预设：`vibe-coding`（通用 / 左手 / 右手）
 
-![Vibe Coding Keymap](assets/vibe-coding-keymap.svg)
+![Vibe Coding Left-Hand Keymap](assets/vibe-coding-left-keymap.png)
+
+<details>
+<summary><b>展开查看右手握持键位图（<code>vibe-coding-right.yaml</code>）</b></summary>
+
+![Vibe Coding Right-Hand Keymap](assets/vibe-coding-right-keymap.png)
+
+</details>
 
 仓库内置三套开箱即用的 macOS 预设（均支持 100% 纯硬件 Flash 持久化，写完即脱机生效）：
 
