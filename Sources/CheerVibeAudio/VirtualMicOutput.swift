@@ -483,7 +483,8 @@ public final class VirtualMicOutput: VirtualMicControlling, @unchecked Sendable 
     /// `AudioDeviceCreateIOProcID` + `'suse'` XPC!
     public func stopStream() {
         if holdMode {
-            ringBuffer.reset()
+            // Do NOT call ringBuffer.reset() while CoreAudio IOProc is actively consuming;
+            // the IOProc drains any remaining frames in < 3 ms without risking SPSC underflow.
             return
         }
         stopStreamKeepingIOProc()
@@ -538,15 +539,23 @@ public final class VirtualMicOutput: VirtualMicControlling, @unchecked Sendable 
         }
 
         if currentID != micID {
-            let status = Self.setDefaultDeviceID(micID, selector: kAudioHardwarePropertyDefaultInputDevice)
+            var status = Self.setDefaultDeviceID(micID, selector: kAudioHardwarePropertyDefaultInputDevice)
+            if status != noErr {
+                // Cached AudioDeviceID may be stale after coreaudiod restart -> refresh once and retry.
+                cachedVirtualMicID = kAudioObjectUnknown
+                let refreshedID = resolveVirtualMicIDHotPath()
+                if refreshedID != kAudioObjectUnknown && refreshedID != micID {
+                    status = Self.setDefaultDeviceID(refreshedID, selector: kAudioHardwarePropertyDefaultInputDevice)
+                }
+            }
             if status != noErr {
                 logger?("Failed to switch default input device to \(_activeDriverName): OSStatus=\(status)")
             }
         }
     }
 
-    /// Unconditionally restores the saved real default input device (fast direct restore if still online,
-    /// full enumeration fallback only if the saved device was unplugged).
+    /// Restores the saved real default input device ONLY when macOS default input is still on a virtual mic,
+    /// preventing hijacking of a newly connected Bluetooth headset (AirPods / FreeBuds) or USB mic.
     public func restoreDefaultInputDevice() {
         guard _halInitialized else { return }
 
@@ -556,6 +565,13 @@ public final class VirtualMicOutput: VirtualMicControlling, @unchecked Sendable 
         previousInputDeviceUID = nil
 
         let currentID = Self.readDefaultDeviceID(selector: kAudioHardwarePropertyDefaultInputDevice)
+        if currentID != kAudioObjectUnknown,
+           let currentUID = Self.readStringProperty(deviceID: currentID, selector: kAudioDevicePropertyDeviceUID),
+           !Self.isVirtualMicUID(currentUID, configuredUID: preferredUID)
+        {
+            // User or macOS already switched default input to a real device (e.g. AirPods / FreeBuds); keep it.
+            return
+        }
 
         // Fast path: saved real device is still alive at the same AudioDeviceID -> 1 setDefault XPC!
         if let prevID = savedID, let prevUID = savedUID,
@@ -830,9 +846,18 @@ public final class VirtualMicOutput: VirtualMicControlling, @unchecked Sendable 
         }
 
         // Cold IOProc registration (once per process lifetime / device change)
-        let inCh = Self.readChannelCount(deviceID: devID, scope: kAudioDevicePropertyScopeInput)
-        let outCh = Self.readChannelCount(deviceID: devID, scope: kAudioDevicePropertyScopeOutput)
-        guard inCh > 0 && outCh > 0 else {
+        var inCh = Self.readChannelCount(deviceID: devID, scope: kAudioDevicePropertyScopeInput)
+        var outCh = Self.readChannelCount(deviceID: devID, scope: kAudioDevicePropertyScopeOutput)
+        if inCh <= 0 || outCh <= 0 {
+            // Re-resolve once in case coreaudiod restarted and invalidated cachedVirtualMicID.
+            cachedVirtualMicID = kAudioObjectUnknown
+            devID = resolveVirtualMicIDHotPath()
+            if devID != kAudioObjectUnknown {
+                inCh = Self.readChannelCount(deviceID: devID, scope: kAudioDevicePropertyScopeInput)
+                outCh = Self.readChannelCount(deviceID: devID, scope: kAudioDevicePropertyScopeOutput)
+            }
+        }
+        guard devID != kAudioObjectUnknown, inCh > 0 && outCh > 0 else {
             ringBuffer.deallocate()
             throw VirtualMicError.invalidStreams(
                 uid: _activeMicUID,

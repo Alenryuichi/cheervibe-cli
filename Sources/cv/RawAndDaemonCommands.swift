@@ -590,9 +590,19 @@ struct DaemonStartCommand: AsyncParsableCommand {
         guard FileManager.default.fileExists(atPath: plistPath) else {
             throw CLIError.notImplementedPhase2(command: "daemon start")
         }
-        let code = runLaunchctl(["bootstrap", "gui/\(getuid())", plistPath])
+        var code = runLaunchctl(["bootstrap", "gui/\(getuid())", plistPath])
         if code != 0 {
-            _ = runLaunchctl(["kickstart", "-k", "gui/\(getuid())/\(DaemonPaths.label)"])
+            code = runLaunchctl(["kickstart", "-k", "gui/\(getuid())/\(DaemonPaths.label)"])
+        }
+        guard code == 0 else {
+            throw CLIError(
+                exitCode: .environmentError,
+                type: "environment",
+                subtype: "daemon_start_failed",
+                code: 3005,
+                message: "launchctl failed to start \(DaemonPaths.label) (exit \(code)).",
+                hint: "Inspect \(plistPath) or run `cv daemon install --yes`."
+            )
         }
         let data = OutputData(started: true, label: DaemonPaths.label)
         try OutputWriter.emitSuccess(
@@ -660,7 +670,21 @@ struct DaemonRestartCommand: AsyncParsableCommand {
         guard FileManager.default.fileExists(atPath: plistPath) else {
             throw CLIError.notImplementedPhase2(command: "daemon restart")
         }
-        _ = runLaunchctl(["kickstart", "-k", "gui/\(getuid())/\(DaemonPaths.label)"])
+        var code = runLaunchctl(["kickstart", "-k", "gui/\(getuid())/\(DaemonPaths.label)"])
+        if code != 0 {
+            // LaunchAgent may be unloaded (e.g., after `cv daemon stop` or fresh `install`); bootstrap it.
+            code = runLaunchctl(["bootstrap", "gui/\(getuid())", plistPath])
+        }
+        guard code == 0 else {
+            throw CLIError(
+                exitCode: .environmentError,
+                type: "environment",
+                subtype: "daemon_restart_failed",
+                code: 3006,
+                message: "launchctl failed to restart \(DaemonPaths.label) (exit \(code)).",
+                hint: "Inspect \(plistPath) or run `cv daemon install --yes`."
+            )
+        }
         let data = OutputData(restarted: true, label: DaemonPaths.label)
         try OutputWriter.emitSuccess(
             command: "daemon restart",

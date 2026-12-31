@@ -1181,14 +1181,15 @@ public actor DeviceSession {
             // 2. Verify dedicated status-backed params (dpi / wheelReverse / zoom / edgeTouch) via 0xA0
             if !statusChecks.isEmpty {
                 try await transport.writeFrame(FrameBuilder.statusQuery())
-                if let statusFrame = try? await mailbox.nextFrame(
+                let statusFrame = try await mailbox.nextFrame(
                     timeout: timing.frameTimeoutSeconds,
                     description: "0x0A status readback verification",
                     matching: { frame in
                         if case .deviceStatus = frame { return true }
                         return false
                     }
-                ), case .deviceStatus(let status) = statusFrame {
+                )
+                if case .deviceStatus(let status) = statusFrame {
                     // Drain any 0x12 snapshots pushed by 0xA0 quickly.
                     _ = try? await mailbox.drainBuffered { frame in
                         if case .slotStatus = frame { return true }

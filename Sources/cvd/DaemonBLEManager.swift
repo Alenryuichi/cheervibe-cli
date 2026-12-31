@@ -88,6 +88,8 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
 
     private static let backoffSchedule: [Int] = [2, 4, 8, 16, 30]
     private static let keepaliveIntervalSeconds: Int = 30
+    private static let micFailureCircuitBreakerThreshold: Int = 3
+    private static let connectWatchdogSeconds: Int = 10
 
     let bleQueue: DispatchQueue
     private let targetUUID: String?
@@ -111,9 +113,12 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
     private var pendingCharServices = 0
 
     private var state: DaemonBLEState = .idle
+    private var connectionGeneration: UInt64 = 0
+    private var consecutiveMICFailures = 0
     private var backoffIndex = 0
     private var reconnectTimer: DispatchSourceTimer?
     private var scanStopTimer: DispatchSourceTimer?
+    private var connectWatchdogTimer: DispatchSourceTimer?
     private var keepaliveTimer: DispatchSourceTimer?
     private var lastErrorMessage: String?
 
@@ -192,9 +197,11 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
 
     /// Must be called on `bleQueue`.
     func shutdown() {
+        connectionGeneration &+= 1
         state = .stopped
         cancelTimer(&reconnectTimer)
         cancelTimer(&scanStopTimer)
+        cancelTimer(&connectWatchdogTimer)
         cancelTimer(&keepaliveTimer)
         failActiveWaiter(with: CLIError.bleIO(subtype: "daemon_stopped", message: "cvd daemon shutting down."))
         cancelActiveDISRead()
@@ -222,13 +229,44 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
 
     /// Must be called on `bleQueue`.
     func handleSystemWake() {
-        guard state != .stopped && state != .needsRepair else { return }
+        guard state != .stopped else { return }
         infoLogger?("System wake detected (IOKit); BLE state=\(state.rawValue)")
-        if state == .connected, let p = peripheral, p.state == .connected {
-            writeRawFrame(FrameBuilder.statusQuery())
-        } else if central?.state == .poweredOn && peripheral == nil {
+        if state == .needsRepair {
+            // Allow wake to clear transient MIC-failure breaker and retry once Bluetooth stabilizes.
+            consecutiveMICFailures = 0
             backoffIndex = 0
-            attemptDiscoverAndConnect()
+            if central?.state == .poweredOn {
+                state = .backoff
+                attemptDiscoverAndConnect()
+            } else {
+                state = .waitingBluetooth
+            }
+            return
+        }
+        if state == .connected, let p = peripheral, p.state == .connected {
+            if !isRPCInFlight && !(voiceController?.isVoiceBusy ?? false) {
+                let gen = connectionGeneration
+                guard writeRawFrame(FrameBuilder.statusQuery()) else { return }
+                waitForFrame(timeoutMs: 2500, description: "wake 0x0A liveness probe", matching: {
+                    if case .deviceStatus = $0 { return true }
+                    return false
+                }) { [weak self] res in
+                    guard let self, self.connectionGeneration == gen, self.state == .connected else { return }
+                    if case .failure = res {
+                        self.infoLogger?("Post-wake 0xA0 liveness probe timed out (zombie BLE link); forcing reconnect")
+                        self.forceDisconnectAndReconnect(reason: "Post-wake BLE liveness timeout.")
+                    }
+                }
+            } else {
+                _ = writeRawFrame(FrameBuilder.statusQuery())
+            }
+        } else if central?.state == .poweredOn {
+            if peripheral != nil {
+                forceDisconnectAndReconnect(reason: "Stale BLE connection on system wake.")
+            } else {
+                backoffIndex = 0
+                attemptDiscoverAndConnect()
+            }
         }
     }
 
@@ -323,15 +361,78 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
     private func beginConnect(to target: CBPeripheral) {
         central?.stopScan()
         cancelTimer(&scanStopTimer)
+        cancelTimer(&connectWatchdogTimer)
 
+        connectionGeneration &+= 1
+        let gen = connectionGeneration
         state = .connecting
         peripheral = target
         connectedDeviceName = target.name ?? "CheerVibe"
         connectedDeviceUUID = target.identifier.uuidString
         target.delegate = self
 
+        let wd = DispatchSource.makeTimerSource(queue: bleQueue)
+        wd.schedule(deadline: .now() + .seconds(Self.connectWatchdogSeconds), leeway: .milliseconds(500))
+        wd.setEventHandler { [weak self] in
+            guard let self, self.connectionGeneration == gen, self.state == .connecting else { return }
+            self.infoLogger?("BLE connect/discover/subscribe timed out after \(Self.connectWatchdogSeconds)s; retrying")
+            self.forceDisconnectAndReconnect(reason: "BLE connect/subscribe timed out.")
+        }
+        connectWatchdogTimer = wd
+        wd.resume()
+
         debugLogger?("Connecting to \(connectedDeviceName ?? "CheerVibe") (\(connectedDeviceUUID ?? ""))")
         central?.connect(target, options: nil)
+    }
+
+    private func teardownConnection(
+        to targetState: DaemonBLEState,
+        error: CLIError,
+        deferPeripheralRelease: Bool = false
+    ) {
+        connectionGeneration &+= 1
+        cancelTimer(&connectWatchdogTimer)
+        cancelTimer(&scanStopTimer)
+        if targetState == .waitingBluetooth || targetState == .needsRepair || targetState == .stopped {
+            cancelTimer(&reconnectTimer)
+        }
+
+        // Update state synchronously BEFORE failing waiters/callbacks to prevent stale `.handshaking` transitions.
+        state = targetState
+        let oldPeripheral = peripheral
+        oldPeripheral?.delegate = nil
+        peripheral = nil
+        writeChar = nil
+        dataNotifyChar = nil
+        audioDataNotifyChar = nil
+        audioMicNotifyChar = nil
+        disChars.removeAll()
+        pendingCharServices = 0
+
+        failActiveWaiter(with: error)
+        cancelActiveDISRead()
+        failAllPendingRPCs(with: error)
+        voiceController?.handleDisconnect()
+
+        if deferPeripheralRelease, let old = oldPeripheral {
+            bleQueue.asyncAfter(deadline: .now() + .milliseconds(500)) {
+                _ = old
+            }
+        }
+    }
+
+    private func forceDisconnectAndReconnect(reason: String) {
+        guard state != .stopped && state != .needsRepair else { return }
+        let old = peripheral
+        if let old, old.state == .connected || old.state == .connecting {
+            central?.cancelPeripheralConnection(old)
+        }
+        teardownConnection(
+            to: .backoff,
+            error: CLIError.bleIO(subtype: "disconnected", message: reason),
+            deferPeripheralRelease: true
+        )
+        scheduleBackoffReconnect()
     }
 
     private func scheduleBackoffReconnect() {
@@ -339,13 +440,14 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
         let delaySec = Self.backoffSchedule[min(backoffIndex, Self.backoffSchedule.count - 1)]
         backoffIndex = min(backoffIndex + 1, Self.backoffSchedule.count - 1)
         state = .backoff
+        let gen = connectionGeneration
         debugLogger?("Scheduling BLE reconnect in \(delaySec)s (backoff step \(backoffIndex))")
 
         cancelTimer(&reconnectTimer)
         let t = DispatchSource.makeTimerSource(queue: bleQueue)
         t.schedule(deadline: .now() + .seconds(delaySec), leeway: .milliseconds(500))
         t.setEventHandler { [weak self] in
-            guard let self else { return }
+            guard let self, self.connectionGeneration == gen, self.state == .backoff else { return }
             self.cancelTimer(&self.reconnectTimer)
             self.attemptDiscoverAndConnect()
         }
@@ -355,22 +457,25 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
 
     private func tripMICFailureIfNeeded(_ error: Error?) -> Bool {
         guard let error, Self.isMICFailure(error) else { return false }
-        infoLogger?("CRITICAL: CBInternalErrorDomain Code=31 (MIC failure)! Tripping circuit breaker (state=needs_repair).")
-        state = .needsRepair
+        consecutiveMICFailures += 1
+        if consecutiveMICFailures < Self.micFailureCircuitBreakerThreshold {
+            infoLogger?("Transient CBInternalErrorDomain Code=31 (MIC failure \(consecutiveMICFailures)/\(Self.micFailureCircuitBreakerThreshold)); retrying with backoff before tripping needs_repair")
+            teardownConnection(
+                to: .backoff,
+                error: CLIError.bleIO(subtype: "transient_mic_failure", message: "Transient BLE MIC failure (\(consecutiveMICFailures)/\(Self.micFailureCircuitBreakerThreshold)); retrying."),
+                deferPeripheralRelease: true
+            )
+            let gen = connectionGeneration
+            bleQueue.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
+                guard let self, self.connectionGeneration == gen, self.state == .backoff else { return }
+                self.scheduleBackoffReconnect()
+            }
+            return true
+        }
+
+        infoLogger?("CRITICAL: CBInternalErrorDomain Code=31 (MIC failure) reached \(consecutiveMICFailures) consecutive errors! Tripping circuit breaker (state=needs_repair).")
         lastErrorMessage = CLIError.blePairingMICFailure().message
-        cancelTimer(&reconnectTimer)
-        cancelTimer(&scanStopTimer)
-        peripheral?.delegate = nil
-        peripheral = nil
-        writeChar = nil
-        dataNotifyChar = nil
-        audioDataNotifyChar = nil
-        audioMicNotifyChar = nil
-        disChars.removeAll()
-        failActiveWaiter(with: CLIError.blePairingMICFailure())
-        cancelActiveDISRead()
-        failAllPendingRPCs(with: CLIError.blePairingMICFailure())
-        voiceController?.handleDisconnect()
+        teardownConnection(to: .needsRepair, error: CLIError.blePairingMICFailure(), deferPeripheralRelease: true)
         return true
     }
 
@@ -410,6 +515,7 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
     // MARK: - Post-Subscribe Handshake (Event-Driven Continuation Chain on `bleQueue`)
 
     private func startPostSubscribeHandshake() {
+        cancelTimer(&connectWatchdogTimer)
         state = .handshaking
         lastMetadata = DISMetadata()
         readDISMetadataChain { [weak self] meta in
@@ -585,13 +691,15 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
             abortHandshake(reason: "Not connected at 0xE9")
             return
         }
+        let gen = connectionGeneration
         waitForFrame(timeoutMs: 2000, description: "0x0C E9 ack", matching: {
             if case .slotReceipt(let r) = $0, r.command == 0xE9 { return true }
             return false
         }) { [weak self] _ in
-            guard let self, self.state == .handshaking else { return }
+            guard let self, self.connectionGeneration == gen, self.state == .handshaking, self.peripheral != nil else { return }
             self.state = .connected
             self.backoffIndex = 0
+            self.consecutiveMICFailures = 0
             self.lastErrorMessage = nil
             self.voiceController?.handleConnected()
             let activeAudio = self.audioDataNotifyChar ?? self.audioMicNotifyChar
@@ -602,9 +710,8 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
     private func abortHandshake(reason: String) {
         infoLogger?("BLE handshake failed: \(reason)")
         lastErrorMessage = reason
-        if state != .needsRepair && state != .stopped, let p = peripheral, let c = central {
-            c.cancelPeripheralConnection(p)
-        }
+        guard state != .needsRepair && state != .stopped else { return }
+        forceDisconnectAndReconnect(reason: "BLE handshake failed: \(reason)")
     }
 
     // MARK: - Frame Waiter Primitive (Single Active Waiter, 0 Idle Memory)
@@ -1433,7 +1540,8 @@ final class DaemonBLEManager: NSObject, @unchecked Sendable {
             self.waitForFrame(timeoutMs: 3000, description: "0xEA begin", matching: {
                 if case .slotReceipt(let r) = $0,
                    r.command == 0xEA,
-                   (r.txID == txID || r.txID == 0)
+                   (r.txID == txID || r.txID == 0),
+                   (r.status == .applied || r.status == .rejected || r.status == .validated)
                 {
                     return true
                 }
@@ -1621,16 +1729,28 @@ extension DaemonBLEManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         debugLogger?("Central state -> \(central.state.rawValue)")
         switch central.state {
         case .poweredOn:
-            if state != .stopped && state != .needsRepair && peripheral == nil {
+            if state == .needsRepair {
+                // Bluetooth radio toggled off->on: reset breaker so user can recover without restarting cvd.
+                consecutiveMICFailures = 0
+                state = .waitingBluetooth
+            }
+            if state != .stopped && peripheral == nil {
+                backoffIndex = 0
                 attemptDiscoverAndConnect()
             }
         case .unauthorized:
             lastErrorMessage = "Bluetooth TCC unauthorized for cvd (com.cheervibe.daemon)."
             infoLogger?(lastErrorMessage!)
-        case .poweredOff:
-            lastErrorMessage = "macOS Bluetooth is powered off."
-            state = .waitingBluetooth
-            voiceController?.handleDisconnect()
+        case .poweredOff, .resetting:
+            let msg = central.state == .resetting ? "macOS Bluetooth daemon is resetting." : "macOS Bluetooth is powered off."
+            lastErrorMessage = msg
+            if state != .stopped {
+                teardownConnection(
+                    to: .waitingBluetooth,
+                    error: CLIError.bleIO(subtype: "bluetooth_unavailable", message: msg),
+                    deferPeripheralRelease: true
+                )
+            }
         default:
             break
         }
@@ -1654,6 +1774,7 @@ extension DaemonBLEManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard peripheral === self.peripheral, state == .connecting else { return }
         debugLogger?("Connected to \(peripheral.identifier.uuidString); discovering services (excluding OTA 1912)")
         writeChar = nil
         dataNotifyChar = nil
@@ -1671,14 +1792,15 @@ extension DaemonBLEManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        peripheral.delegate = nil
+        guard peripheral === self.peripheral else { return }
         if tripMICFailureIfNeeded(error) { return }
         debugLogger?("didFailToConnect: \(error?.localizedDescription ?? "unknown")")
-        peripheral.delegate = nil
-        let old = self.peripheral
-        self.peripheral = nil
-        bleQueue.asyncAfter(deadline: .now() + .milliseconds(500)) {
-            _ = old
-        }
+        teardownConnection(
+            to: .backoff,
+            error: CLIError.bleIO(subtype: "connect_failed", message: error?.localizedDescription ?? "BLE connect failed."),
+            deferPeripheralRelease: true
+        )
         scheduleBackoffReconnect()
     }
 
@@ -1687,40 +1809,34 @@ extension DaemonBLEManager: CBCentralManagerDelegate, CBPeripheralDelegate {
         // Clear delegate FIRST; never call cancelPeripheralConnection or touch services synchronously here.
         peripheral.delegate = nil
 
+        guard peripheral === self.peripheral else { return }
         if state == .stopped { return }
         if tripMICFailureIfNeeded(error) { return }
 
         infoLogger?("BLE disconnected (\(error?.localizedDescription ?? "clean")); deferring release +0.5s and restoring default mic")
-        let oldPeripheral = self.peripheral
-        self.peripheral = nil
-        self.writeChar = nil
-        self.dataNotifyChar = nil
-        self.audioDataNotifyChar = nil
-        self.audioMicNotifyChar = nil
-        self.disChars.removeAll()
-
-        let disconnectErr = CLIError.bleIO(subtype: "disconnected", message: "BLE peripheral disconnected.")
-        failActiveWaiter(with: disconnectErr)
-        cancelActiveDISRead()
-        failAllPendingRPCs(with: disconnectErr)
-        voiceController?.handleDisconnect()
-
+        teardownConnection(
+            to: .backoff,
+            error: CLIError.bleIO(subtype: "disconnected", message: "BLE peripheral disconnected."),
+            deferPeripheralRelease: true
+        )
+        let gen = connectionGeneration
         bleQueue.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
-            _ = oldPeripheral
-            self?.scheduleBackoffReconnect()
+            guard let self, self.connectionGeneration == gen, self.state == .backoff else { return }
+            self.scheduleBackoffReconnect()
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard peripheral === self.peripheral else { return }
         if tripMICFailureIfNeeded(error) { return }
         if let error {
             infoLogger?("didDiscoverServices error: \(error.localizedDescription)")
-            central?.cancelPeripheralConnection(peripheral)
+            forceDisconnectAndReconnect(reason: "didDiscoverServices failed: \(error.localizedDescription)")
             return
         }
         guard let services = peripheral.services, !services.isEmpty else {
             infoLogger?("No services discovered; disconnecting to retry")
-            central?.cancelPeripheralConnection(peripheral)
+            forceDisconnectAndReconnect(reason: "No GATT services discovered.")
             return
         }
 
@@ -1744,9 +1860,14 @@ extension DaemonBLEManager: CBCentralManagerDelegate, CBPeripheralDelegate {
                 pendingCharServices -= 1
             }
         }
+        if pendingCharServices <= 0 {
+            infoLogger?("No expected CheerVibe GATT services found; reconnecting")
+            forceDisconnectAndReconnect(reason: "Expected CheerVibe GATT services missing.")
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard peripheral === self.peripheral else { return }
         if tripMICFailureIfNeeded(error) { return }
         if let error {
             debugLogger?("didDiscoverCharacteristicsFor \(service.uuid) error: \(error.localizedDescription)")
@@ -1799,18 +1920,27 @@ extension DaemonBLEManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === self.peripheral else { return }
         if tripMICFailureIfNeeded(error) { return }
         if let error {
             infoLogger?("didUpdateNotificationStateFor \(characteristic.uuid) error: \(error.localizedDescription)")
+            if characteristic.uuid == Self.dataNotifyUUID && state == .connecting {
+                forceDisconnectAndReconnect(reason: "Control notify subscription failed: \(error.localizedDescription)")
+            }
             return
         }
         infoLogger?("Notify state updated for \(characteristic.uuid.uuidString): isNotifying=\(characteristic.isNotifying)")
-        if characteristic.uuid == Self.dataNotifyUUID && characteristic.isNotifying && state == .connecting {
-            startPostSubscribeHandshake()
+        if characteristic.uuid == Self.dataNotifyUUID && state == .connecting {
+            if characteristic.isNotifying {
+                startPostSubscribeHandshake()
+            } else {
+                forceDisconnectAndReconnect(reason: "Control notify did not become active.")
+            }
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === self.peripheral else { return }
         if tripMICFailureIfNeeded(error) { return }
 
         if activeReadUUID == characteristic.uuid {

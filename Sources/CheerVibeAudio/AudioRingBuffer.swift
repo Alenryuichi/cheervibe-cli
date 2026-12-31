@@ -47,10 +47,10 @@ public final class AudioRingBuffer: @unchecked Sendable {
     }
 
     /// Allocates backing pages via `mmap(MAP_ANON)` if not already mapped.
+    /// Does not mutate consumer `read_pos` when already allocated (safe for live IOProc in holdMode).
     @discardableResult
     public func allocate() -> Bool {
         if cv_ring_is_allocated(ringPtr) {
-            cv_ring_reset(ringPtr)
             return true
         }
         return cv_ring_init(ringPtr, UInt32(capacityFrames))

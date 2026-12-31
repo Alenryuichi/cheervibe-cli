@@ -65,8 +65,8 @@ keys:
 air_gestures:
   top_left: none                  # 槽 6：禁用，避免误触
   top_right: none                 # 槽 7：禁用，避免误触
-  left_up: hid:scroll_up          # 槽 8：左侧上滑 → 纵向滚动负（原生码 0x23）
-  left_down: hid:scroll_down      # 槽 9：左侧下滑 → 纵向滚动正（原生码 0x22）
+  left_up: hid:scroll_down        # 槽 8：左侧上滑 → macOS 自然滚动方向（原生码 0x22）
+  left_down: hid:scroll_up        # 槽 9：左侧下滑 → macOS 自然滚动方向（原生码 0x23）
 
 # 槽 10–15：地面 6 手势（保留完整 macOS 全面屏手势兜底）
 ground_gestures:

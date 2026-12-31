@@ -941,27 +941,48 @@ private final class DeviceConnector: NSObject, CBCentralManagerDelegate, @unchec
 
 // MARK: - Generic Async Timeout Helper
 
+private final class TimeoutGate<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Error>?
+
+    init(_ continuation: CheckedContinuation<T, Error>) {
+        self.continuation = continuation
+    }
+
+    func complete(_ result: Result<T, Error>) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(with: result)
+    }
+}
+
 func withTimeout<T: Sendable>(
     seconds: TimeInterval,
     operationName: String,
     operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask {
-            try await operation()
+    // Race using an unstructured one-shot gate so non-cancellable CoreBluetooth continuations
+    // cannot hang the structured TaskGroup exit past the timeout deadline.
+    try await withCheckedThrowingContinuation { continuation in
+        let gate = TimeoutGate(continuation)
+        let opTask = Task {
+            do {
+                let value = try await operation()
+                gate.complete(.success(value))
+            } catch {
+                gate.complete(.failure(error))
+            }
         }
-        group.addTask {
+        Task {
             let nanos = UInt64(max(seconds, 0.01) * 1_000_000_000)
-            try await Task.sleep(nanoseconds: nanos)
-            throw CLIError.bleIO(
+            try? await Task.sleep(nanoseconds: nanos)
+            opTask.cancel()
+            gate.complete(.failure(CLIError.bleIO(
                 subtype: "timeout",
                 message: "\(operationName) timed out after \(String(format: "%.1f", seconds))s."
-            )
+            )))
         }
-        defer { group.cancelAll() }
-        guard let first = try await group.next() else {
-            throw CLIError.bleIO(subtype: "timeout", message: "\(operationName) cancelled.")
-        }
-        return first
     }
 }

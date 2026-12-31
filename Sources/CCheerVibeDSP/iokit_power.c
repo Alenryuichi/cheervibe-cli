@@ -182,10 +182,9 @@ int32_t cv_find_official_cheervibe_pid(char *out_path, size_t out_path_size) {
     }
 
     pid_t stack_pids[2048];
-    int bytes = proc_listallpids(stack_pids, (int)sizeof(stack_pids));
-    if (bytes <= 0) return 0;
-
-    int count = bytes / (int)sizeof(pid_t);
+    // On macOS, proc_listallpids() returns the NUMBER of PIDs, not bytes.
+    int count = proc_listallpids(stack_pids, (int)sizeof(stack_pids));
+    if (count <= 0) return 0;
     if (count > 2048) count = 2048;
 
     const pid_t self_pid = getpid();
